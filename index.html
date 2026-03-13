@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DIAZ Secure Vault</title>
+    <style>
+        :root { --primary: #bb86fc; --bg: #121212; --card: #1e1e1e; --text: #e0e0e0; }
+        body { font-family: sans-serif; background-color: var(--bg); color: var(--text); margin: 0; display: flex; flex-direction: column; height: 100vh; }
+        
+        /* Screens */
+        .screen { position: fixed; inset: 0; background: var(--bg); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 1000; padding: 20px; text-align: center; }
+        input[type="password"], input[type="text"] { padding: 15px; border-radius: 10px; border: 1px solid var(--primary); background: #000; color: white; text-align: center; font-size: 18px; margin-bottom: 20px; width: 80%; max-width: 300px; outline: none; }
+        
+        header { padding: 15px; background: var(--card); display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 10px rgba(0,0,0,0.5); }
+        .container { flex: 1; padding: 15px; overflow-y: auto; }
+        .input-group { background: var(--card); padding: 15px; border-radius: 15px; margin-bottom: 20px; border: 1px solid #333; }
+        textarea { width: 100%; background: transparent; border: 1px solid #444; color: white; border-radius: 8px; padding: 10px; box-sizing: border-box; margin-bottom: 10px; font-size: 16px; resize: none; }
+        
+        .btn { padding: 12px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; font-size: 14px; transition: 0.3s; }
+        .btn-save { background: #03dac6; color: #000; width: 100%; }
+        .btn-settings { background: transparent; color: var(--primary); border: 1px solid var(--primary); padding: 5px 10px; font-size: 12px; }
+        
+        .item-card { background: var(--card); padding: 15px; border-radius: 15px; margin-bottom: 15px; border: 1px solid #333; }
+        .item-card img, .item-card video { width: 100%; border-radius: 10px; margin-top: 10px; }
+        .controls { display: flex; gap: 10px; margin-top: 15px; }
+        .btn-export { background: #3700b3; color: white; flex: 1; }
+        .btn-delete { background: #cf6679; color: black; flex: 1; }
+        
+        .file-label { background: #333; color: #ccc; padding: 10px; display: block; text-align: center; border-radius: 8px; margin-bottom: 10px; cursor: pointer; border: 1px dashed var(--primary); }
+    </style>
+</head>
+<body>
+
+    <div id="setup-screen" class="screen" style="display: none;">
+        <h2 style="color: var(--primary);">Create Your Password</h2>
+        <p>Set a new secret password for your vault:</p>
+        <input type="text" id="new-pw" placeholder="Enter New Password">
+        <button class="btn btn-save" style="width: 200px;" onclick="saveNewPassword()">Set Password</button>
+    </div>
+
+    <div id="lock-screen" class="screen" style="display: none;">
+        <h2 style="color: var(--primary);">DIAZ VAULT</h2>
+        <input type="password" id="pin-input" placeholder="Enter Password">
+        <button class="btn btn-save" style="width: 200px;" onclick="checkPin()">Unlock</button>
+        <p id="lock-msg" style="color: #cf6679; margin-top: 15px;"></p>
+    </div>
+
+    <header>
+        <h3 style="margin:0;">Secure Archive</h3>
+        <button class="btn btn-settings" onclick="resetPassword()">Reset Password</button>
+    </header>
+
+    <div class="container">
+        <div class="input-group">
+            <textarea id="note-input" rows="3" placeholder="Type your note here..."></textarea>
+            <label class="file-label">
+                📁 Attach Media (Photo/Video)
+                <input type="file" id="file-input" hidden accept="image/*,video/*">
+            </label>
+            <button class="btn btn-save" onclick="saveData()">Save to Vault</button>
+        </div>
+        <div id="vault-items"></div>
+    </div>
+
+    <script>
+        let db;
+        
+        // Initial Check: Is password set?
+        window.onload = () => {
+            if (!localStorage.getItem("vault_password")) {
+                document.getElementById('setup-screen').style.display = "flex";
+            } else {
+                document.getElementById('lock-screen').style.display = "flex";
+            }
+            initDB();
+        };
+
+        function saveNewPassword() {
+            const pw = document.getElementById('new-pw').value;
+            if (pw.length < 1) return alert("Password cannot be empty!");
+            localStorage.setItem("vault_password", btoa(pw)); // Base64 encoding
+            alert("Password has been set successfully!");
+            location.reload();
+        }
+
+        function checkPin() {
+            const input = document.getElementById('pin-input').value;
+            const saved = localStorage.getItem("vault_password");
+            if (btoa(input) === saved) {
+                document.getElementById('lock-screen').style.display = "none";
+                renderItems();
+            } else {
+                document.getElementById('lock-msg').innerText = "❌ Incorrect Password!";
+            }
+        }
+
+        function resetPassword() {
+            if (confirm("Are you sure you want to change your password? Your stored data will remain safe.")) {
+                localStorage.removeItem("vault_password");
+                location.reload();
+            }
+        }
+
+        // Database setup
+        function initDB() {
+            const request = indexedDB.open("VaultDB", 1);
+            request.onupgradeneeded = e => {
+                db = e.target.result;
+                db.createObjectStore("items", { keyPath: "id", autoIncrement: true });
+            };
+            request.onsuccess = e => db = e.target.result;
+        }
+
+        async function saveData() {
+            const note = document.getElementById('note-input').value;
+            const file = document.getElementById('file-input').files[0];
+            if(!note && !file) return alert("Please enter a note or select a file!");
+
+            const transaction = db.transaction("items", "readwrite");
+            transaction.objectStore("items").add({
+                note, file, type: file ? file.type : null, fileName: file ? file.name : null, date: new Date().toLocaleString()
+            });
+            transaction.oncomplete = () => {
+                document.getElementById('note-input').value = "";
+                document.getElementById('file-input').value = "";
+                renderItems();
+            };
+        }
+
+        function renderItems() {
+            const container = document.getElementById('vault-items');
+            container.innerHTML = "";
+            const store = db.transaction("items").objectStore("items");
+            store.openCursor(null, 'prev').onsuccess = (e) => {
+                const cursor = e.target.result;
+                if (cursor) {
+                    const item = cursor.value;
+                    const card = document.createElement('div');
+                    card.className = "item-card";
+                    let media = "";
+                    if(item.file) {
+                        const url = URL.createObjectURL(item.file);
+                        media = item.type.startsWith('image') ? `<img src="${url}">` : `<video src="${url}" controls></video>`;
+                    }
+                    card.innerHTML = `<small style="color: #666;">${item.date}</small><p>${item.note}</p>${media}
+                        <div class="controls">
+                            <button class="btn btn-export" onclick="exportFile(${item.id})">Export</button>
+                            <button class="btn btn-delete" onclick="deleteItem(${item.id})">Delete</button>
+                        </div>`;
+                    container.appendChild(card);
+                    cursor.continue();
+                }
+            };
+        }
+
+        function exportFile(id) {
+            db.transaction("items").objectStore("items").get(id).onsuccess = (e) => {
+                const item = e.target.result;
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(item.file || new Blob([item.note], {type: 'text/plain'}));
+                a.download = item.fileName || "note.txt";
+                a.click();
+            };
+        }
+
+        function deleteItem(id) {
+            if(confirm("Delete this item permanently?")) {
+                db.transaction("items", "readwrite").objectStore("items").delete(id).onsuccess = renderItems;
+            }
+        }
+    </script>
+</body>
+</html>
